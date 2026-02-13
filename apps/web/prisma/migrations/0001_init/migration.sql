@@ -1,0 +1,2 @@
+-- Initial migration intentionally managed by Prisma Migrate.
+-- Run `npm run prisma:migrate` to apply generated DDL from schema.prisma.
