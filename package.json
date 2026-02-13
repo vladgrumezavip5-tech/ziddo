@@ -1,0 +1,19 @@
+{
+  "name": "ziddo",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/web",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/web",
+    "start": "npm run start -w apps/web",
+    "lint": "npm run lint -w apps/web",
+    "test": "npm run test -w apps/web",
+    "prisma:generate": "npm run prisma:generate -w apps/web",
+    "prisma:migrate": "npm run prisma:migrate -w apps/web",
+    "prisma:seed": "npm run prisma:seed -w apps/web"
+  }
+}

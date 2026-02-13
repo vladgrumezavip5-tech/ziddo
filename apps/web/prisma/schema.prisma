@@ -1,0 +1,358 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  SUPPLIER
+  ADMIN
+  SUPPORT
+  COURIER
+}
+
+enum SupplierKycStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  READY_FOR_DISPATCH
+  IN_TRANSIT
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  INITIATED
+  AUTHORIZED
+  CAPTURED
+  PARTIALLY_REFUNDED
+  REFUNDED
+  FAILED
+}
+
+enum DisputeStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+  REJECTED
+}
+
+model User {
+  id             String               @id @default(cuid())
+  email          String               @unique
+  passwordHash   String
+  role           UserRole             @default(CUSTOMER)
+  name           String
+  refreshToken   String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  customerProfile CustomerProfile?
+  supplier       Supplier?
+  teamMemberships SupplierTeamMember[]
+  reviews        Review[]
+  tickets        Ticket[]
+  rfqOffers      RFQOffer[]
+}
+
+model CustomerProfile {
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  phone      String?
+  company    String?
+  language   String   @default("en")
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  carts      Cart[]
+  orders     Order[]
+}
+
+model Supplier {
+  id             String               @id @default(cuid())
+  ownerId        String               @unique
+  legalName      String
+  tradeName      String
+  kycStatus      SupplierKycStatus    @default(PENDING)
+  commissionRate Decimal              @default(0.1)
+  owner          User                 @relation(fields: [ownerId], references: [id])
+  locations      SupplierLocation[]
+  teamMembers    SupplierTeamMember[]
+  products       Product[]
+  splits         OrderSupplierSplit[]
+  payouts        Payout[]
+  rfqOffers      RFQOffer[]
+  createdAt      DateTime             @default(now())
+}
+
+model SupplierLocation {
+  id          String   @id @default(cuid())
+  supplierId  String
+  name        String
+  address     String
+  city        String
+  country     String
+  lat         Float
+  lng         Float
+  supplier    Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  inventories Inventory[]
+}
+
+model SupplierTeamMember {
+  id          String   @id @default(cuid())
+  supplierId  String
+  userId      String
+  roleLabel   String
+  supplier    Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([supplierId, userId])
+}
+
+model Category {
+  id          String      @id @default(cuid())
+  name        String
+  slug        String      @unique
+  parentId    String?
+  parent      Category?   @relation("CategoryTree", fields: [parentId], references: [id])
+  children    Category[]  @relation("CategoryTree")
+  products    Product[]
+}
+
+model Attribute {
+  id          String   @id @default(cuid())
+  name        String
+  code        String   @unique
+  values      Json
+}
+
+model Product {
+  id             String           @id @default(cuid())
+  supplierId     String
+  categoryId     String
+  name           String
+  slug           String           @unique
+  description    String
+  baseUnit       String
+  imageUrl       String?
+  isActive       Boolean          @default(true)
+  supplier       Supplier         @relation(fields: [supplierId], references: [id])
+  category       Category         @relation(fields: [categoryId], references: [id])
+  variants       ProductVariant[]
+  reviews        Review[]
+  createdAt      DateTime         @default(now())
+}
+
+model ProductVariant {
+  id             String      @id @default(cuid())
+  productId      String
+  sku            String      @unique
+  title          String
+  unit           String
+  weightKg       Float?
+  volumeM3       Float?
+  b2cPrice       Decimal
+  b2bPrice       Decimal
+  tierPricing    Json?
+  attributes     Json?
+  product        Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  inventory      Inventory[]
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
+}
+
+model Inventory {
+  id                 String           @id @default(cuid())
+  variantId          String
+  supplierLocationId String
+  quantityAvailable  Int
+  quantityReserved   Int              @default(0)
+  variant            ProductVariant   @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  location           SupplierLocation @relation(fields: [supplierLocationId], references: [id], onDelete: Cascade)
+
+  @@unique([variantId, supplierLocationId])
+}
+
+model DeliveryZone {
+  id             String         @id @default(cuid())
+  supplierId     String
+  name           String
+  polygonGeoJson Json
+  distanceFeeKm  Decimal
+  baseFee        Decimal
+  weightSurcharge Json?
+  slots          DeliverySlot[]
+}
+
+model DeliverySlot {
+  id             String       @id @default(cuid())
+  deliveryZoneId String
+  weekday        Int
+  startTime      String
+  endTime        String
+  capacity       Int
+  zone           DeliveryZone @relation(fields: [deliveryZoneId], references: [id], onDelete: Cascade)
+}
+
+model Cart {
+  id                 String          @id @default(cuid())
+  customerProfileId  String
+  currency           String          @default("EUR")
+  customerProfile    CustomerProfile @relation(fields: [customerProfileId], references: [id], onDelete: Cascade)
+  items              CartItem[]
+}
+
+model CartItem {
+  id             String         @id @default(cuid())
+  cartId         String
+  supplierId     String
+  variantId      String
+  quantity       Int
+  deliverySlotId String?
+  cart           Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  supplier       Supplier       @relation(fields: [supplierId], references: [id])
+  variant        ProductVariant @relation(fields: [variantId], references: [id])
+}
+
+model Order {
+  id                 String          @id @default(cuid())
+  customerProfileId  String
+  status             OrderStatus     @default(PENDING)
+  subtotal           Decimal
+  deliveryTotal      Decimal
+  grandTotal         Decimal
+  customerProfile    CustomerProfile @relation(fields: [customerProfileId], references: [id])
+  splits             OrderSupplierSplit[]
+  items              OrderItem[]
+  payment            Payment?
+  shipments          Shipment[]
+  createdAt          DateTime        @default(now())
+}
+
+model OrderSupplierSplit {
+  id             String      @id @default(cuid())
+  orderId        String
+  supplierId     String
+  status         OrderStatus @default(PENDING)
+  subtotal       Decimal
+  deliveryFee    Decimal
+  commissionFee  Decimal
+  order          Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  supplier       Supplier    @relation(fields: [supplierId], references: [id])
+  shipment       Shipment?
+
+  @@unique([orderId, supplierId])
+}
+
+model OrderItem {
+  id             String         @id @default(cuid())
+  orderId        String
+  splitId        String
+  variantId      String
+  productName    String
+  quantity       Int
+  unitPrice      Decimal
+  lineTotal      Decimal
+  order          Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  split          OrderSupplierSplit @relation(fields: [splitId], references: [id], onDelete: Cascade)
+  variant        ProductVariant @relation(fields: [variantId], references: [id])
+}
+
+model Shipment {
+  id                String             @id @default(cuid())
+  orderId           String
+  splitId           String             @unique
+  trackingNumber    String?
+  status            OrderStatus        @default(CONFIRMED)
+  proofOfDelivery   String?
+  order             Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  split             OrderSupplierSplit @relation(fields: [splitId], references: [id], onDelete: Cascade)
+  reviews           Review[]
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  orderId        String        @unique
+  provider       String
+  providerRef    String?
+  status         PaymentStatus @default(INITIATED)
+  amount         Decimal
+  escrowReleased Boolean       @default(false)
+  order          Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payouts        Payout[]
+}
+
+model Payout {
+  id             String    @id @default(cuid())
+  supplierId     String
+  paymentId      String
+  amount         Decimal
+  paidAt         DateTime?
+  supplier       Supplier  @relation(fields: [supplierId], references: [id])
+  payment        Payment   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+}
+
+model Review {
+  id             String    @id @default(cuid())
+  userId         String
+  productId      String?
+  supplierId     String?
+  shipmentId     String?
+  rating         Int
+  comment        String
+  user           User      @relation(fields: [userId], references: [id])
+  product        Product?  @relation(fields: [productId], references: [id])
+  supplier       Supplier? @relation(fields: [supplierId], references: [id])
+  shipment       Shipment? @relation(fields: [shipmentId], references: [id])
+}
+
+model Ticket {
+  id             String       @id @default(cuid())
+  userId         String
+  orderId        String?
+  subject        String
+  messages       Json
+  status         DisputeStatus @default(OPEN)
+  user           User         @relation(fields: [userId], references: [id])
+}
+
+model RFQ {
+  id             String    @id @default(cuid())
+  customerId     String
+  title          String
+  notes          String?
+  deadline       DateTime
+  items          RFQItem[]
+  offers         RFQOffer[]
+}
+
+model RFQItem {
+  id             String    @id @default(cuid())
+  rfqId          String
+  productName    String
+  quantity       Int
+  unit           String
+  rfq            RFQ       @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+}
+
+model RFQOffer {
+  id             String    @id @default(cuid())
+  rfqId          String
+  supplierId     String
+  salesUserId    String
+  amount         Decimal
+  notes          String?
+  rfq            RFQ       @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  supplier       Supplier  @relation(fields: [supplierId], references: [id])
+  salesUser      User      @relation(fields: [salesUserId], references: [id])
+
+  @@unique([rfqId, supplierId])
+}
